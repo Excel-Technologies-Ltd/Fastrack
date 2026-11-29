@@ -482,7 +482,8 @@
   {
    "fieldname": "etd",
    "fieldtype": "Date",
-   "label": "ETD"
+   "label": "ETD",
+   "reqd": 1
   },
   {
    "fieldname": "eta",
@@ -508,7 +509,7 @@
    "link_fieldname": "custom_export_d2d_link"
   }
  ],
- "modified": "2026-11-17 12:36:53.164880",
+ "modified": "2026-11-29 12:32:50.044306",
  "modified_by": "Administrator",
  "module": "Fastrack Erp Export",
  "name": "Export D2D Bill",

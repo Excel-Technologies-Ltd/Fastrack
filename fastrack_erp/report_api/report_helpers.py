@@ -104,8 +104,9 @@ def _plain_invoice_list_row(row):
     keys = (
         'name', 'owner', 'creation', 'modified', 'modified_by', 'docstatus',
         'idx', 'parent', 'parentfield', 'parenttype',
-        'customer', 'invoice_link', 'item_code', 'qty', 'rate',
-        'total_price', 'currency', 'exchange_rate', 'base_net_amount',
+        'customer', 'invoice_link', 'item_code', 'qty', 'uom', 'rate',
+        'total_price', 'currency', 'exchange_rate', 'base_net_rate',
+        'base_net_amount',
     )
     out = {}
     for k in keys:
@@ -316,11 +317,16 @@ def get_charges_row_style(container_count, spanned_row_count):
     return f' style="height: {height}px;"'
 
 
-def get_invoice_vat_rows_html(doc, columns_after_particulars, currency='USD', row_style=''):
+def get_invoice_vat_rows_html(
+    doc, columns_after_particulars, currency='USD', row_style='', bdt_only=False,
+):
     """VAT rows under the charges of an HBL invoice, one per vat_list row whose
     invoice is printed on this PDF, amount (USD or BDT) in the last column.
     Included in the Total via get_invoice_vat_totals. No Container Number
-    cell: the charge rows' Container Number cell spans these rows too."""
+    cell: the charge rows' Container Number cell spans these rows too.
+
+    bdt_only=True: D2D-style BDT charges (Rate + Total Price in BDT only,
+    no USD / Ex. Rate columns)."""
     amount_field = 'vat_amount_bdt' if currency == 'BDT' else 'vat_amount_usd'
     # BDT invoice: show the VAT invoice's exchange rate in the Ex. Rate column
     ex_rates = {
@@ -332,7 +338,10 @@ def get_invoice_vat_rows_html(doc, columns_after_particulars, currency='USD', ro
     for vat in _printed_vat_rows(doc):
         invoice_no = (vat.get('invoice_no') or '').strip()
         amount = round(float(vat.get(amount_field) or 0), 2)
-        if currency == 'BDT':
+        if bdt_only:
+            # Qty + UOM + Rate empty; Total Price BDT in last column
+            middle = f'<td colspan="{columns_after_particulars - 1}" style="{cell}"></td>'
+        elif currency == 'BDT':
             # BDT invoice also shows the USD VAT under Total Price $
             middle = (
                 f'<td colspan="{columns_after_particulars - 3}" style="{cell}"></td>'

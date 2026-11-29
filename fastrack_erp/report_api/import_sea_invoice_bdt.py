@@ -39,7 +39,14 @@ def download_invoice_bdt_pdf(
         customer_address = ""
         if customer_name:
             customer_address = frappe.db.get_value("Customer", customer_name, "primary_address") or ""
-        show_container_number = parent_doctype not in ("Import Air House Bill", "Export Air House Bill", "Import D2D Bill", "Export D2D Bill")
+        show_container_number = parent_doctype not in (
+            "Import Air House Bill",
+            "Export Air House Bill",
+            "Import D2D Bill",
+            "Export D2D Bill",
+        )
+        # D2D BDT invoices: Rate / Total Price in BDT only (no USD / Ex. Rate)
+        bdt_only_charges = parent_doctype in ("Import D2D Bill", "Export D2D Bill")
         html_content = get_import_invoice_bdt_html(
             doc,
             customer_address,
@@ -47,6 +54,7 @@ def download_invoice_bdt_pdf(
             heading=heading,
             show_container_number=show_container_number,
             customer_name=customer_name,
+            bdt_only_charges=bdt_only_charges,
         )
         pdf_content = get_fastrack_pdf(
             html_content,
@@ -82,8 +90,13 @@ def get_import_invoice_bdt_html(
     heading="SEA IMPORT INVOICE",
     show_container_number=True,
     customer_name=None,
+    bdt_only_charges=False,
 ):
-    """Generate HTML content for import/export-style Invoice BDT."""
+    """Generate HTML content for import/export-style Invoice BDT.
+
+    bdt_only_charges: D2D layout — Rate / Total Price in BDT only,
+    no USD columns or Ex. Rate.
+    """
 
     # Get customer info
     if not customer_name and doc.invoice_list:
@@ -118,6 +131,7 @@ def get_import_invoice_bdt_html(
     total_amount_bdt = 0
     total_rate_usd = 0
     total_price_usd = 0
+    total_rate_bdt = 0
     # Rows spanned by the Container Number cell share its height evenly
     charges_row_style = (
         get_charges_row_style(
@@ -132,13 +146,44 @@ def get_import_invoice_bdt_html(
             rate = round(float(item.get("rate", 0) or 0), 2)
             total_price = round(float(item.get("total_price", 0) or 0), 2)
             exchange_rate = item.get("exchange_rate", 0) or 0
+            base_net_rate = round(float(item.get("base_net_rate", 0) or 0), 2)
+            if not base_net_rate and exchange_rate:
+                base_net_rate = round(rate * float(exchange_rate), 2)
             base_net_amount = round(float(item.get("base_net_amount", 0) or 0), 2)
             total_amount_bdt += round(float(base_net_amount), 2)
             total_rate_usd += rate
             total_price_usd += total_price
+            total_rate_bdt += base_net_rate
 
-            if idx == 0:  # First row with rowspan for container number
-                container_td = f"""<td rowspan="{len(doc.invoice_list) + get_invoice_vat_row_count(doc)}" class="container-cell">{container_numbers_str}</td>""" if show_container_number else ""
+            container_td = ""
+            if idx == 0 and show_container_number:
+                container_td = (
+                    f'<td rowspan="{len(doc.invoice_list) + get_invoice_vat_row_count(doc)}" '
+                    f'class="container-cell">{container_numbers_str}</td>'
+                )
+
+            if bdt_only_charges:
+                invoice_rows += f"""
+                <tr{charges_row_style}>
+                    {container_td}
+                    <td style="border: 1px solid black; padding: 5px;">
+                        {item.get("item_code", "") or ""}
+                    </td>
+                    <td style="border: 1px solid black; padding: 5px;">
+                        {item.get("qty", "") or ""}
+                    </td>
+                    <td style="border: 1px solid black; padding: 5px;">
+                        {item.get("uom", "") or ""}
+                    </td>
+                    <td style="border: 1px solid black; padding: 5px;">
+                        {fmt_min2(base_net_rate)}
+                    </td>
+                    <td style="border: 1px solid black; padding: 5px;">
+                        {fmt_min2(base_net_amount)}
+                    </td>
+                </tr>
+                """
+            elif idx == 0:
                 invoice_rows += f"""
                 <tr{charges_row_style}>
                     {container_td}
@@ -165,7 +210,7 @@ def get_import_invoice_bdt_html(
                     </td>
                 </tr>
                 """
-            else:  # Subsequent rows without container number column
+            else:
                 invoice_rows += f"""
                 <tr{charges_row_style}>
                     <td style="border: 1px solid black; padding: 5px;">
@@ -192,19 +237,15 @@ def get_import_invoice_bdt_html(
                 </tr>
                 """
     else:
-        # Default empty row if no invoice data
-        invoice_rows = """
-        <tr>
-            <td style="border: 1px solid black; padding: 5px; text-align: center;">-</td>
-            <td style="border: 1px solid black; padding: 5px;">-</td>
-            <td style="border: 1px solid black; padding: 5px;">-</td>
-            <td style="border: 1px solid black; padding: 5px;">-</td>
-            <td style="border: 1px solid black; padding: 5px;">-</td>
-            <td style="border: 1px solid black; padding: 5px;">-</td>
-            <td style="border: 1px solid black; padding: 5px;">-</td>
-            <td style="border: 1px solid black; padding: 5px;">-</td>
-        </tr>
-        """
+        empty_cols = 5 if bdt_only_charges else 8
+        if bdt_only_charges and not show_container_number:
+            empty_cols = 5
+        elif not show_container_number and not bdt_only_charges:
+            empty_cols = 7
+        invoice_rows = "<tr>" + "".join(
+            '<td style="border: 1px solid black; padding: 5px;">-</td>'
+            for _ in range(empty_cols)
+        ) + "</tr>"
 
     # VAT rows are printed under the charges, so they count towards the Total
     vat_usd, vat_bdt = get_invoice_vat_totals(doc)
@@ -417,20 +458,22 @@ def get_import_invoice_bdt_html(
                         <th>Particulars</th>
                         <th>Qty</th>
                         <th>UOM</th>
-                        <th>Rate $</th>
-                        <th>Total Price $</th>
-                        <th>Ex. Rate</th>
-                        <th>Total Price BDT</th>
+                        {"<th>Rate</th><th>Total Price</th>" if bdt_only_charges else "<th>Rate $</th><th>Total Price $</th><th>Ex. Rate</th><th>Total Price BDT</th>"}
                     </tr>
                 </thead>
                 <tbody>
                     {invoice_rows}
-                    {get_invoice_vat_rows_html(doc, 6, currency='BDT', row_style=charges_row_style)}
+                    {get_invoice_vat_rows_html(doc, 4 if bdt_only_charges else 6, currency='BDT', row_style=charges_row_style, bdt_only=bdt_only_charges)}
                     <tr>
                         <td colspan="{4 if show_container_number else 3}" class="total-row">
                             <strong>Total:</strong>
                         </td>
+                        {f'''<td style="border: 1px solid black; padding: 5px;">
+                            <strong>{fmt_min2(total_rate_bdt)}</strong>
+                        </td>
                         <td style="border: 1px solid black; padding: 5px;">
+                            <strong>{fmt_min2(total_amount_bdt)}</strong>
+                        </td>''' if bdt_only_charges else f'''<td style="border: 1px solid black; padding: 5px;">
                             <strong>{fmt_min2(total_rate_usd)}</strong>
                         </td>
                         <td style="border: 1px solid black; padding: 5px;">
@@ -439,7 +482,7 @@ def get_import_invoice_bdt_html(
                         <td style="border: 1px solid black; padding: 5px;"></td>
                         <td style="border: 1px solid black; padding: 5px;">
                             <strong>{fmt_min2(total_amount_bdt)}</strong>
-                        </td>
+                        </td>'''}
                     </tr>
                 </tbody>
             </table>
