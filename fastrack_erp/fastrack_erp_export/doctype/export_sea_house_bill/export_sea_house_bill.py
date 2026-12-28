@@ -81,7 +81,7 @@ class ExportSeaHouseBill(Document):
 				mbl_weight = float(mbl_doc.gr_weight)
 				total_weight = total_other_weight + (self.gross_weight or 0)
 
-				if total_weight > mbl_weight:
+				if float(f"{total_weight:.3f}") > float(f"{mbl_weight:.3f}"):
 					frappe.throw(
 						f"Total HBL weight ({total_weight}) exceeds MBL gross weight ({mbl_weight})"
 					)
